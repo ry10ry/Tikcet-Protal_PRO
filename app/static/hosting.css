@@ -739,3 +739,10 @@ button:disabled {
   color: white;
   font-weight: bold;
 }
+#management details + details { margin-top: 12px; }
+#deletedList, #auditList { max-height: 280px; overflow: auto; overflow-wrap: anywhere; }
+#management summary { cursor: pointer; }
+#actionReason { display: block; width: 100%; margin-top: 6px; }
+#actionError { color: #a21524; }
+#matrix button.delete { padding: 4px 8px; color: #a21524; border-color: #edc6cb; background: white; }
+#actionConfirm.delete { background: #ac2033; color: white; }

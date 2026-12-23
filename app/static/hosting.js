@@ -26,7 +26,11 @@ let entries = [],
   keys = [],
   records = {};
 function prepare(payload) {
+  ids = [];
+  dates.length = months.length = 0;
+  env.options.length = 2;
   records = payload.records;
+  if (canDelete) showDeleted(payload.deleted);
   keys = [...new Set(codes.flatMap((c) => Object.keys(records[c])))].sort();
   keys.forEach((key, i) => {
     const [y, m] = key.split("-").map(Number);
@@ -490,6 +494,17 @@ function panels(sel) {
       )
       .join("") +
     "</tbody></table>";
+  if (canDelete) {
+    const rows = $("matrix").querySelectorAll("tbody tr");
+    codes.forEach((code, index) => {
+      sel.forEach((i, column) => {
+        const month = keys[i], bill = records[code][month];
+        if (!bill) return;
+        const button = actionButton("delete", { code, month, ...bill });
+        rows[index].cells[column + 1].append(" ", button);
+      });
+    });
+  }
 }
 function showNotes() {
   const c = $("noteEnv").value,
@@ -742,10 +757,12 @@ $("preview").onclick = async () => {
         row.lastElementChild.prepend("Warning · ");
       }
     }
-    const changed = preview.some((r) => r.state !== "Unchanged");
+    const changed = preview.some((r) => ["New", "Replace"].includes(r.state));
     $("uploadMessage").textContent = changed
       ? "Review the selected bills before confirming. Only Replace rows update existing months."
-      : "All months already match. Nothing to import.";
+      : "No new or changed bills to import.";
+    if (preview.some((r) => r.state === "Skipped (deleted)"))
+      $("uploadMessage").textContent += " Deleted bills are skipped. Restore them first to allow updates.";
     if (warnings) {
       $("uploadMessage").textContent +=
         " Red rows have a difference greater than $1.00 between the service sum and the CSV total.";
@@ -802,6 +819,92 @@ async function submitUpload(confirmed) {
         false;
   }
 }
+let canDelete = false;
+const actionDialog = $("billAction");
+$("actionCancel").onclick = () => actionDialog.close();
+
+function actionButton(action, bill) {
+  const button = document.createElement("button");
+  const label = action === "delete" ? "Delete" : "Restore";
+  const title = bill.code + " · " + bill.month + " · " + money(bill.total);
+  button.textContent = label;
+  button.title = label + " " + title;
+  button.className = action;
+  button.onclick = () => {
+    $("actionTitle").textContent = label + " monthly bill?";
+    $("actionBill").textContent = title;
+    $("actionEffect").textContent = action === "delete"
+      ? "This bill will leave the dashboard. Future uploads will skip it until restored. Other months and environments are unaffected."
+      : "The saved amounts and remarks will return to the dashboard.";
+    $("actionReason").value = $("actionError").textContent = "";
+    $("actionConfirm").textContent = "Confirm " + label;
+    $("actionConfirm").className = action;
+    $("actionForm").onsubmit = async (event) => {
+      event.preventDefault();
+      const reason = $("actionReason").value.trim();
+      if (!reason) {
+        $("actionError").textContent = "Enter a reason.";
+        return;
+      }
+      const { code, month, revision } = bill;
+      $("actionConfirm").disabled = $("actionCancel").disabled = true;
+      actionDialog.oncancel = (e) => e.preventDefault();
+      try {
+        await request("bills/" + action, { code, month, revision, reason, confirm: true });
+        actionDialog.close();
+        clearPreview();
+        const current = env.value, chosen = [...selected].map((i) => keys[i]);
+        prepare(await request("data"));
+        selected = new Set(chosen.map((key) => keys.indexOf(key)));
+        switchTo(current);
+        $("feedback").textContent = title + " " + action + "d.";
+        if ($("auditPanel").open) loadAudit();
+      } catch (error) {
+        if (actionDialog.open) $("actionError").textContent = error.message;
+        else location.reload();
+      } finally {
+        actionDialog.oncancel = null;
+        $("actionConfirm").disabled = $("actionCancel").disabled = false;
+      }
+    };
+    actionDialog.showModal();
+  };
+  return button;
+}
+
+function showDeleted(items) {
+  $("management").hidden = false;
+  $("deletedCount").textContent = items.length;
+  $("deletedList").replaceChildren();
+  for (const item of items) {
+    const row = document.createElement("p");
+    row.textContent = item.code + " · " + item.month + " · " + money(item.total) + " ";
+    row.append(actionButton("restore", item));
+    $("deletedList").append(row);
+  }
+}
+
+async function loadAudit() {
+  const list = $("auditList");
+  list.textContent = "Loading…";
+  try {
+    const actions = await request("audit");
+    list.textContent = actions.length ? "" : "No deletions or restorations.";
+    for (const item of actions) {
+      const row = document.createElement("p");
+      const when = new Date(item.date).toLocaleString("en-SG", { timeZone: "Asia/Singapore" });
+      row.textContent = [when + " SGT", item.name + " (#" + item.actor + ")",
+        item.action, item.code, item.month, item.reason].join(" · ");
+      list.append(row);
+    }
+  } catch (error) {
+    list.textContent = error.message;
+  }
+}
+$("auditPanel").ontoggle = () => {
+  if ($("auditPanel").open) loadAudit();
+};
+
 async function init() {
   const response = await fetch("/api/me", { cache: "no-store" });
   if (!response.ok) {
@@ -817,6 +920,7 @@ async function init() {
     $("feedback").textContent = saved + " monthly bills saved.";
     history.replaceState(null, "", location.pathname);
   }
+  canDelete = user.hosting.delete;
   if (user.hosting.view) {
     prepare(await request("data"));
     $("reader").hidden = false;

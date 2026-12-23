@@ -39,6 +39,26 @@ class AccessEvent(Base):
     created = Column(DateTime, default=now)
 
 
+class DeleteGrant(Base):
+    __tablename__ = 'hosting_delete_grants'
+    user_id = Column(Integer, ForeignKey('users.id'), primary_key=True)
+    admin_id = Column(Integer, nullable=False)
+    enabled = Column(Boolean, nullable=False)
+    updated = Column(DateTime, default=now, onupdate=now)
+
+
+class BillingAction(Base):
+    __tablename__ = 'hosting_billing_actions'
+    id = Column(Integer, primary_key=True)
+    code = Column(String(10), nullable=False)
+    month = Column(String(7), nullable=False)
+    revision = Column(Integer, nullable=False)
+    actor = Column(Integer, nullable=False)
+    action = Column(String(10), nullable=False)
+    reason = Column(String(400), nullable=False)
+    created = Column(DateTime, default=now)
+
+
 class Source(Base):
     __tablename__ = 'hosting_sources'
     id = Column(Integer, primary_key=True)
@@ -71,6 +91,15 @@ class Remark(Base):
 class Permissions(BaseModel):
     view: StrictBool
     upload: StrictBool
+    delete: StrictBool = False
+
+
+class BillSelection(BaseModel):
+    code: str = Field(max_length=10)
+    month: str = Field(pattern=r'^[0-9]{4}-[0-9]{2}$')
+    revision: int = Field(gt=0)
+    reason: str = Field(min_length=1, max_length=400)
+    confirm: StrictBool
 
 
 class Upload(BaseModel):
@@ -93,7 +122,9 @@ class Note(BaseModel):
 
 def rights(session, uid):
     row = session.get(Access, uid)
-    return dict(view=bool(row and row.view), upload=bool(row and row.upload))
+    grant = session.get(DeleteGrant, uid)
+    return dict(view=bool(row and row.view), upload=bool(row and row.upload),
+                delete=bool(row and row.view and grant and grant.enabled))
 
 
 def check(session, user, action):
@@ -211,7 +242,8 @@ def access(user=Depends(current_user), session: Session = Depends(db)):
     if user.role != 'admin':
         raise HTTPException(403, 'Administrator access required')
     accounts = select(User, Access).outerjoin(Access).where(User.role != 'deleted').order_by(User.name)
-    return [dict(id=u.id, name=u.name, email=u.email, view=bool(a and a.view),
+    enabled = set(session.scalars(select(DeleteGrant.user_id).where(DeleteGrant.enabled)))
+    return [dict(delete=u.id in enabled, id=u.id, name=u.name, email=u.email, view=bool(a and a.view),
                  upload=bool(a and a.upload)) for u, a in session.execute(accounts)]
 
 
@@ -222,8 +254,11 @@ def grant(uid: int, body: Permissions, user=Depends(current_user), session: Sess
     target = session.get(User, uid)
     if not target or target.role == 'deleted':
         raise HTTPException(404, 'User not found')
-    session.merge(Access(user_id=uid, **body.model_dump()))
-    session.add(AccessEvent(admin_id=user.id, user_id=uid, **body.model_dump()))
+    if body.delete and not body.view:
+        raise HTTPException(422, 'Delete requires View charges')
+    session.merge(DeleteGrant(user_id=uid, admin_id=user.id, enabled=body.delete))
+    session.merge(Access(user_id=uid, view=body.view, upload=body.upload))
+    session.add(AccessEvent(admin_id=user.id, user_id=uid, view=body.view, upload=body.upload))
     session.commit()
     return body
 
@@ -245,11 +280,55 @@ def note_json(row, name):
 def dashboard(user=Depends(current_user), session: Session = Depends(db)):
     check(session, user, 'view')
     records = {c: {} for c in CODES}
+    deleted = []
+    manage = rights(session, user.id)['delete']
     for (code, month), row in latest(session).items():
-        records[code][month] = json.loads(row.payload)
+        bill = json.loads(row.payload)
+        if bill.get('deleted'):
+            if manage:
+                deleted.append(dict(code=code, month=month, revision=row.revision, total=bill['total']))
+            continue
+        records[code][month] = dict(bill, revision=row.revision)
     notes = session.execute(select(Remark, User.name).join(User, User.id == Remark.author)
                             .order_by(Remark.id))
-    return dict(records=records, notes=[note_json(row, name) for row, name in notes])
+    return dict(records=records, deleted=deleted, notes=[
+        note_json(row, name) for row, name in notes if row.month in records[row.code]])
+
+
+@router.get('/audit')
+def audit(user=Depends(current_user), session: Session = Depends(db)):
+    check(session, user, 'delete')
+    query = select(BillingAction, User.name).outerjoin(User, User.id == BillingAction.actor)
+    return [dict(code=a.code, month=a.month, action=a.action, reason=a.reason,
+                 actor=a.actor, name=name, date=a.created.isoformat() + 'Z', revision=a.revision)
+            for a, name in session.execute(query.order_by(BillingAction.id.desc()))]
+
+
+@router.post('/bills/{action}', dependencies=write)
+def change_bill(action: str, body: BillSelection, user=Depends(current_user), session: Session = Depends(db)):
+    check(session, user, 'delete')
+    if (action not in ('delete', 'restore') or body.code not in CODES
+            or not body.confirm or not body.reason.strip()):
+        raise HTTPException(422, 'Confirm the action and enter a reason.')
+    old = session.scalar(select(Bill).where(Bill.code == body.code, Bill.month == body.month)
+                         .order_by(Bill.revision.desc()).limit(1))
+    if not old or old.revision != body.revision:
+        raise HTTPException(409, 'Bill changed. Refresh before continuing.')
+    payload = json.loads(old.payload)
+    if bool(payload.pop('deleted', False)) != (action == 'restore'):
+        raise HTTPException(409, 'Bill status changed. Refresh before continuing.')
+    if action == 'delete':
+        payload['deleted'] = True
+    # The same revision key as uploads prevents a concurrent overwrite.
+    key = dict(code=old.code, month=old.month, revision=old.revision + 1)
+    session.add(Bill(**key, source=old.source, payload=json.dumps(payload, sort_keys=True, ensure_ascii=False)))
+    session.add(BillingAction(**key, actor=user.id, action=action, reason=body.reason.strip()))
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(409, 'Bill changed. Refresh before continuing.') from exc
+    return key
 
 
 @router.post('/remarks', dependencies=write)
@@ -257,7 +336,7 @@ def remark(body: Note, user=Depends(current_user), session: Session = Depends(db
     check(session, user, 'view')
     bill = session.scalar(select(Bill).where(Bill.code == body.code, Bill.month == body.month)
                           .order_by(Bill.revision.desc()).limit(1))
-    if (not bill or body.code != bill.code or not body.text.strip()
+    if (not bill or body.code != bill.code or json.loads(bill.payload).get('deleted') or not body.text.strip()
             or body.service not in json.loads(bill.payload)['services']):
         raise HTTPException(422, 'Choose a billed service and enter a remark')
     row = Remark(author=user.id, **body.model_dump())
@@ -297,12 +376,14 @@ def upload(body: Batch, user=Depends(current_user), session: Session = Depends(d
             old = current.get((code, month))
             payload = json.dumps(values, sort_keys=True, ensure_ascii=False)
             state = 'New' if not old else 'Unchanged' if old.payload == payload else 'Replace'
+            if old and json.loads(old.payload).get('deleted'):
+                state = 'Skipped (deleted)'
             revision = old.revision if old else 0
             summary.append(dict(code=code, month=month, state=state, revision=revision,
                                 total=values['total'], difference=sum(values['services'].values()) - values['total']))
             if state == 'Replace' and can_view and body.confirm is None:
                 summary[-1]['history'] = historical_changes(json.loads(old.payload), values)
-            if state != 'Unchanged':
+            if state in ('New', 'Replace'):
                 changes.append(Bill(code=code, month=month, revision=revision+1, payload=payload))
     # Bind confirmation to the same files, access and stored revisions as the preview.
     versions = [(item['code'], item['month'], item['revision']) for item in summary]

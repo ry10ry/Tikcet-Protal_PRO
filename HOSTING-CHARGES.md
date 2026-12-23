@@ -5,9 +5,9 @@
 Use the existing PROD Compose directory, project name, volumes and environment file.
 Back up the database first. Update the checkout and run
 `docker compose -f compose.yaml -f compose.override.yaml -f compose.ssl.yaml up -d --build --no-deps web` with the existing database running.
-The web service creates five new hosting tables at startup through SQLAlchemy.
+The web service creates hosting tables (including hosting_delete_grants and hosting_billing_actions) at startup through SQLAlchemy.
 No seed bills or access grants are installed. Include these tables in database backups.
-A previous web image can be restored without dropping the new tables.
+Older images ignore deletion markers and may display deleted bills. Avoid a downgrade after using Delete.
 
 ## Grant access
 
@@ -20,7 +20,19 @@ a change. API permissions are checked on every request, including for admins.
 - **Upload CSV** allows previewing and confirming uploads, including replacements.
   On its own it grants no dashboard, stored amount or remark access.
 
-There is no user count limit. Clear both boxes to revoke access. Changes are
+- **Delete / Restore** requires View and defaults to off, even for admins.
+  Upload is optional. Only these users can open the billing audit log.
+
+In **Monthly Upload Status**, choose Delete for one environment and month.
+Verify the total and enter a reason before confirming. The dashboard excludes the
+bill and its remarks. Cumulative uploads skip deleted months, even when changed.
+Use **Deleted bills** to restore the original values and remarks before uploading
+corrections. This panel remains available when no active months remain.
+Each action adds an immutable revision and an audit entry in the same transaction.
+Source CSVs remain intact. Billing audit times appear in Singapore time.
+
+There is no user count limit. Clear all boxes to revoke access. Delete grants
+are stored in `hosting_delete_grants`. View and Upload changes are
 logged in `hosting_access_events`. Revocation cannot erase already displayed data.
 
 ## Import
@@ -60,7 +72,7 @@ Remarks are keyed by environment, billing month and service, with time shown in 
 
 Preview opens **Historical Billing Changes Detected** when any previously
 imported month would change, including service changes with the same total.
-Users with both permissions can compare amounts and expand each month for
+Users with View and Upload can compare amounts and expand each month for
 added, removed and adjusted services. A dash means absent. Differences use
 new minus previous, with absent lines treated as zero for the difference.
 The CSV line reconciliation column is independent of the historical change.

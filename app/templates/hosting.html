@@ -4,7 +4,7 @@
     name="viewport"
     content="width=device-width,initial-scale=1"
   /><title>MOMCC GCC · Hosting Service Charges</title>
-  <link rel="stylesheet" href="/static/hosting.css?v=3" />
+  <link rel="stylesheet" href="/static/hosting.css?v=4" />
   <body>
     <header>
       <nav>
@@ -102,6 +102,28 @@
             <button id="apply">Apply</button>
           </div>
         </dialog>
+        <section id="management" hidden>
+          <details id="deletedPanel">
+            <summary><b>Deleted bills</b> · <span id="deletedCount"></span></summary>
+            <p>Deleted months are excluded from totals and skipped during uploads. Restore before correcting a bill.</p>
+            <div id="deletedList"></div>
+          </details>
+          <details id="auditPanel">
+            <summary><b>Billing audit log</b></summary>
+            <div id="auditList"></div>
+          </details>
+          <dialog id="billAction" aria-labelledby="actionTitle">
+            <form id="actionForm">
+              <h2 id="actionTitle"></h2>
+              <strong id="actionBill"></strong>
+              <p id="actionEffect"></p>
+              <label>Reason <textarea id="actionReason" required maxlength="400" rows="3"></textarea></label>
+              <p role="alert" id="actionError"></p>
+              <button type="button" id="actionCancel">Cancel</button>
+              <button type="submit" id="actionConfirm"></button>
+            </form>
+          </dialog>
+        </section>
         <section id="empty">
           <svg width="60" height="60" viewBox="0 0 60 60">
             <rect width="60" height="60" rx="17" fill="#e2f5f2" />
@@ -223,6 +245,6 @@
         </div>
       </div>
     </main>
-    <script src="/static/hosting.js?v=3"></script>
+    <script src="/static/hosting.js?v=4"></script>
   </body>
 </html>

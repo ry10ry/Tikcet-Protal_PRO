@@ -126,3 +126,61 @@ def test_review_mixed_batch_before_writing():
         assert current()['2030-02']['total'] == 700
         assert submit(after, preview['token'], True).status_code == 409
         admin.post(grant, headers=H, json=dict(view=False, upload=False)).raise_for_status()
+
+
+def test_delete_restore_with_cumulative_upload():
+    with TestClient(app) as admin:
+        login(admin, 'admin@example.com')
+        path = '/api/hosting/'
+        uid = admin.get('/api/me').json()['id']
+        grant = path + 'access/' + str(uid)
+        rights = dict(view=True, upload=True)
+        admin.post(grant, headers=H, json=rights).raise_for_status()
+        files = [dict(name='costs_UAT_IZ.csv', content=CSV.replace('2026', '2034'))]
+
+        def post(route, **body):
+            return admin.post(path + route, headers=H, json=body)
+
+        def data():
+            return admin.get(path + 'data').raise_for_status().json()
+
+        token = post('upload', files=files).json()['token']
+        post('upload', files=files, confirm=token).raise_for_status()
+        bill = dict(code='UAT_IZ', month='2034-06', revision=1, reason='Mistake', confirm=True)
+        note = dict(code='UAT_IZ', month='2034-06', service='Tax', text='Check')
+        post('remarks', **note).raise_for_status()
+        before = data()
+        stale = post('upload', files=files).json()['token']
+        assert post('bills/delete', **bill).status_code == 403
+        assert admin.get(path + 'audit').status_code == 403
+        admin.post(grant, headers=H, json=dict(**rights, delete=True)).raise_for_status()
+        assert post('bills/delete', **dict(bill, confirm=False)).status_code == 422
+        assert post('bills/delete', **dict(bill, reason='  ')).status_code == 422
+        post('bills/delete', **bill).raise_for_status()
+        assert post('bills/delete', **bill).status_code == 409
+        assert post('remarks', **note).status_code == 422
+        assert post('upload', files=files, confirm=stale).status_code == 409
+        files[0]['content'] = files[0]['content'].replace('1/5/2034', '1/7/2034')
+        preview = post('upload', files=files).json()
+        assert {r['state'] for r in preview['preview']} == {'New', 'Skipped (deleted)'}
+        assert post('upload', files=files, confirm=preview['token']).json()['saved'] == 1
+        after = data()
+        assert after['deleted'][0]['revision'] == 2
+        assert after['notes'] == before['notes'][:-1]
+        assert '2034-06' not in after['records']['UAT_IZ']
+        assert after['records']['UAT_IZ']['2034-05'] == before['records']['UAT_IZ']['2034-05']
+        assert after['records']['PRD_EZ'] == before['records']['PRD_EZ']
+        bill.update(revision=2, reason='Verified')
+        admin.post(grant, headers=H, json=rights).raise_for_status()
+        assert not data()['deleted']
+        assert post('bills/restore', **bill).status_code == 403
+        admin.post(grant, headers=H, json=dict(view=True, upload=False, delete=True)).raise_for_status()
+        post('bills/restore', **bill).raise_for_status()
+        restored = data()
+        assert restored['notes'] == before['notes']
+        assert restored['records']['UAT_IZ']['2034-06'] == dict(
+            before['records']['UAT_IZ']['2034-06'], revision=3)
+        log = admin.get(path + 'audit').json()
+        assert [(a['actor'], a['action'], a['reason']) for a in log[:2]] == [
+            (uid, 'restore', 'Verified'), (uid, 'delete', 'Mistake')]
+        admin.post(grant, headers=H, json=rights).raise_for_status()
