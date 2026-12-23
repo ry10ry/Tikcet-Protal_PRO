@@ -674,9 +674,24 @@ button:disabled {
   color: #126651;
   padding: 10px;
 }
-#changes tr.warning td {
+#changes tr[data-action="New"] td {
+  color: #126342;
+  background: #eaf8ef;
+}
+#changes tr[data-action="Unchanged"] td {
+  color: #334960;
+  background: white;
+}
+#changes tr[data-action="Replace"] td {
   color: #9c3b19;
   background: #fff4e8;
+}
+#changes tr.warning td {
+  color: #a21524;
+  background: #ffebee;
+}
+#changes tr.warning td:last-child {
+  font-weight: bold;
 }
 #billingReview {
   width: min(800px, 95vw);

@@ -723,6 +723,7 @@ $("preview").onclick = async () => {
       tr.append(th);
     }
     const tbody = table.createTBody();
+    let warnings = 0;
     for (const item of preview) {
       const row = tbody.insertRow();
       for (const value of [
@@ -733,13 +734,22 @@ $("preview").onclick = async () => {
         money(item.difference),
       ])
         row.insertCell().textContent = value;
-      if (item.difference || item.state === "Replace")
-        row.className = "warning";
+      row.dataset.action = item.state;
+      // The API returns integer cents. Reconciliation is independent of revision state.
+      if (Math.abs(item.difference) > 100) {
+        warnings++;
+        row.classList.add("warning");
+        row.lastElementChild.prepend("Warning · ");
+      }
     }
     const changed = preview.some((r) => r.state !== "Unchanged");
     $("uploadMessage").textContent = changed
-      ? "Check totals and differences. Confirming replaces all lines in marked months and retains previous revisions. Other months are preserved."
+      ? "Review the selected bills before confirming. Only Replace rows update existing months."
       : "All months already match. Nothing to import.";
+    if (warnings) {
+      $("uploadMessage").textContent +=
+        " Red rows have a difference greater than $1.00 between the service sum and the CSV total.";
+    }
     $("confirmUpload").hidden = !changed;
     $("confirmUpload").textContent = pending.needsReview
       ? "Review changes"
