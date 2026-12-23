@@ -25,3 +25,11 @@ Existing installations: back up the database, pull this repository's main branch
 Promoted user-tested UAT commit `3263f27`: Requesters may reply to other Requesters' Public Fault Tickets; Internal visibility and owner-only cancel/close permissions remain enforced. Added Assigned To and staff Visibility filters, with status/Engineer text search. Requester creation attachments are removed in the UI and rejected by the API; reply and staff attachments remain supported.
 
 Validation: 36 SQLite integration tests and JavaScript filter checks passed. PRO configuration, branding, version and initial v0.1 tag are preserved. No database migration is required. Production server deployment is a separate operator action; see FAULT-PROD-UPDATE-20261104.md for update and acceptance steps.
+
+## Approved MOMCC GCC Hosting update (version remains 0.1)
+
+Promoted UAT commits `7c99f1f` and `a6ec5a6` to PROD. Admins can grant view and upload separately. Both permissions default to off. Monthly CSV imports retain revisions, skip unchanged months and support six environments. The dashboard includes cross-year comparisons, upload coverage, trends and service remarks.
+
+Follow [HOSTING-CHARGES.md](HOSTING-CHARGES.md) for existing installations. Web startup adds five tables. No UAT data, account grants or server settings are copied. Keep the existing PROD environment, certificates and external volumes.
+
+Validation included 40 passing tests in each run with SQLite and disposable MySQL 8.4, browser checks for permissions, import and remarks, and an upgrade rehearsal retaining an existing test ticket.

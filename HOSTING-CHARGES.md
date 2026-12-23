@@ -1,0 +1,54 @@
+# MOMCC GCC hosting charges in PROD
+
+## Deploy
+
+Use the existing PROD Compose directory, project name, volumes and environment file.
+Back up the database first. Update the checkout and run
+`docker compose -f compose.yaml -f compose.override.yaml -f compose.ssl.yaml up -d --build --no-deps web` with the existing database running.
+The web service creates five new hosting tables at startup through SQLAlchemy.
+No seed bills or access grants are installed. Include these tables in database backups.
+A previous web image can be restored without dropping the new tables.
+
+## Grant access
+
+Open **Admin → Hosting Service Charges Permissions**. Search by email or name,
+check the required boxes and save each row. Refresh the user's portal menu after
+a change. API permissions are checked on every request, including for admins.
+
+- **View charges** opens the dashboard for all six environments and allows adding
+  remarks attributed to the logged-in user.
+- **Upload CSV** allows previewing and confirming uploads, including replacements.
+  On its own it grants no dashboard, stored amount or remark access.
+
+There is no user count limit. Clear both boxes to revoke access. Changes are
+logged in `hosting_access_events`. Revocation cannot erase already displayed data.
+
+## Import
+
+Under **MOMCC GCC Hosting → Upload Charges**, select one to six UTF-8 CSVs
+(up to 1 MB each). Use `costs_<environment>.csv` for PRD_EZ, PRD_IZ, UAT_EZ,
+UAT_IZ, SIT_EZ and SIT_IZ. The filename determines the environment. Verify it
+before confirming. Excel workbooks must first be exported to CSV.
+
+The first two columns are Service and Service total. Following columns use the
+first day of each month in D/M/YYYY format, May 2026 through December 2035.
+The last row is Total costs($). Use a single currency across all environments.
+Amounts use a decimal point, optional quoted thousands separators and up to
+two decimal places. Blank and dash cells are missing. Zero is a recorded amount.
+
+Preview lists new, unchanged and replacement months. Check differences between
+the line sum and the source total. Confirming writes the batch together.
+A replacement is a full month snapshot, so include all services for that month.
+Omitted months are preserved. Changed uploads retain their source CSV, uploader,
+timestamp and previous revisions in the database. The dashboard reads only the
+latest revision. A stale preview must be repeated.
+
+## Review
+
+Select an environment or All Environments. The default is the latest available
+month. Select multiple months for comparison. Change uses the last two selected
+months, share uses the latest, and average excludes missing values. The trend
+shows up to six months through a single selection or the selected months.
+The upload matrix counts actual environment-month records. Check missing bills
+before interpreting aggregate changes. Totals use the supplied Total costs row.
+Remarks are keyed by environment, billing month and service, with time shown in SGT.

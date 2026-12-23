@@ -93,3 +93,7 @@ WhatsApp 默认关闭，避免误发到 UAT 群组。需要时按 WHATSAPP-WAHA.
 ## 开发验证
 
 运行环境 Python 3.12，依赖版本在 requirements.txt。测试额外需要 `pytest` 和 `httpx`；SQLite 是默认测试数据库，不能使用正式数据库运行测试。UAT 基线来源提交见 RELEASE-NOTES.md。云端已验证程序和容器流程；Windows 防火墙、证书信任和实际用户电脑连接需在安装后确认。
+
+## MOMCC GCC Hosting
+
+查看 [正式环境更新及账单导入说明](HOSTING-CHARGES.md)。更新后由管理员在 Admin → Hosting Service Charges Permissions 分别授予查看和上传权限。默认所有账号均未授权。

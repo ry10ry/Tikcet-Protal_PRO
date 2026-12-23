@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>MOMCC GCC · Hosting Service Charges</title>
+  <link rel="stylesheet" href="/static/hosting.css?v=1" />
+  <body>
+    <header>
+      <nav>
+        <b>MOMCC GCC</b
+        ><span
+          >CONFIDENTIAL　 ·　
+          <a href="/" style="color: white">Back to ServiceDesk</a></span
+        >
+      </nav>
+    </header>
+    <main>
+      <h1>Hosting Service Charges</h1>
+      <p>MOM　 /　 Dashboard　 ·　 Tax included</p>
+      <p id="feedback" role="status"></p>
+      <section id="importer" hidden>
+        <details>
+          <summary><b>Upload Charges</b></summary>
+          <p>
+            Select up to six UTF-8 CSV files named costs_PRD_EZ.csv,
+            costs_PRD_IZ.csv, costs_UAT_EZ.csv, costs_UAT_IZ.csv,
+            costs_SIT_EZ.csv or costs_SIT_IZ.csv. Use day/month/year. Maximum 1
+            MB each.
+          </p>
+          <div class="tools">
+            <input
+              id="files"
+              type="file"
+              accept=".csv"
+              multiple
+              style="width: auto"
+            /><button id="preview">Preview</button>
+          </div>
+          <p id="uploadMessage" role="status"></p>
+          <div style="max-height: 320px; overflow: auto">
+            <table id="changes"></table>
+          </div>
+          <button hidden id="confirmUpload">Confirm upload</button>
+        </details>
+      </section>
+      <div id="reader" hidden>
+        <section id="strip" class="line">
+          <label
+            ><b>Environment</b>
+            <select id="env">
+              <option value="">Select Environment</option>
+              <option value="all">All Environments</option>
+            </select></label
+          >
+          <div class="tools" id="filters" hidden>
+            <b>Month Filter</b
+            ><button id="open" aria-haspopup="dialog">
+              <svg
+                width="17"
+                height="17"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+              >
+                <rect x="3" y="5" width="18" height="16" rx="3" />
+                <path d="M7 2v6M17 2v6M3 11h18" /></svg
+              ><span id="chosen"></span> ▾</button
+            ><button id="reset">Reset</button>
+          </div>
+          <small id="count"></small>
+        </section>
+        <dialog id="calendar" aria-labelledby="title">
+          <div class="line">
+            <h2 id="title">Month Filter</h2>
+            <button id="cancel" aria-label="Close">✕</button>
+          </div>
+          <p>May 2026 – Dec 2035 · Choose one or more months</p>
+          <div class="line" id="yearbar">
+            <button id="back" aria-label="Previous year">❮</button
+            ><select id="year" aria-label="Year"></select
+            ><button id="next" aria-label="Next year">❯</button>
+          </div>
+          <div id="months"></div>
+          <p>Grey months have no uploaded bill.</p>
+          <div id="status" aria-live="polite"></div>
+          <div class="line" id="actions">
+            <div class="tools">
+              <button id="all">Select all</button
+              ><button id="clear">Clear</button>
+            </div>
+            <button id="apply">Apply</button>
+          </div>
+        </dialog>
+        <section id="empty">
+          <svg width="60" height="60" viewBox="0 0 60 60">
+            <rect width="60" height="60" rx="17" fill="#e2f5f2" />
+            <path
+              stroke="#088578"
+              stroke-width="6"
+              stroke-linecap="round"
+              d="M18 42V30M30 42V18M42 42V25"
+            />
+          </svg>
+          <h2>Select an environment to view charges</h2>
+          <p>
+            Choose a single environment above or compare all six for the same
+            billing period.
+          </p>
+          <button id="compare">View All Environments →</button>
+        </section>
+        <section id="noBills" hidden>
+          No bills available for this selection.
+        </section>
+        <div id="dashboard" hidden>
+          <div id="source"></div>
+          <aside id="cards" aria-live="polite"></aside>
+          <div id="panels">
+            <section>
+              <details open>
+                <summary>Monthly Cost Trend</summary>
+                <p id="scope"></p>
+                <div id="chart"></div>
+                <div id="keys"></div>
+              </details>
+            </section>
+            <section>
+              <details open>
+                <summary>
+                  <span id="coverage"></span>Monthly Upload Status
+                </summary>
+                <p id="uploadInfo"></p>
+                <div id="matrix"></div>
+                <p>✓ Uploaded　 ·　 Missing bills are excluded from totals.</p>
+              </details>
+            </section>
+          </div>
+          <section id="breakdown">
+            <div class="line">
+              <h2>Environment Breakdown</h2>
+              <small
+                >Selected period · Click an environment for service
+                details</small
+              >
+            </div>
+            <div id="plot"></div>
+          </section>
+          <section>
+            <div class="line">
+              <h2>Service Comparison</h2>
+              <div class="tools">
+                <input
+                  type="search"
+                  id="query"
+                  placeholder="Search services"
+                  aria-label="Search services"
+                /><select id="sort" aria-label="Sort by">
+                  <option value="v">Highest charge</option>
+                  <option value="a">Highest average</option>
+                  <option value="d">Largest increase</option>
+                  <option value="l">Largest decrease</option>
+                </select>
+              </div>
+            </div>
+            <p id="legend"></p>
+            <div id="scroll">
+              <table>
+                <thead id="head"></thead>
+                <tbody id="summary"></tbody>
+                <tbody id="rows"></tbody>
+              </table>
+            </div>
+            <details>
+              <summary>Calculation notes &amp; reconciliation</summary>
+              <p>
+                Average uses recorded amounts only, including explicit zeros. A
+                dash indicates a blank or unavailable charge. Change requires
+                amounts in both comparison months. Share uses the latest
+                selected billed month, including tax. Totals follow the bill
+                regardless of search filters. Totals use the CSV Total costs
+                row. Individual rounded lines may differ.
+              </p>
+            </details>
+          </section>
+          <dialog id="notes" aria-labelledby="ntitle">
+            <div class="line">
+              <h2 id="ntitle">Service Remarks</h2>
+              <button id="closeNote" aria-label="Close remarks">✕</button>
+            </div>
+            <p id="serviceName"></p>
+            <div class="line">
+              <label>Environment<select id="noteEnv"></select></label
+              ><label>Billing month<select id="noteMonth"></select></label>
+            </div>
+            <p id="costInfo"></p>
+            <div id="history"></div>
+            <label for="message">Add a remark</label
+            ><textarea
+              id="message"
+              rows="3"
+              maxlength="800"
+              placeholder="Explain a change or record a follow-up…"
+            ></textarea>
+            <div class="line">
+              <small><span id="author"></span></small
+              ><button id="saveNote" disabled>Save remark</button>
+            </div>
+            <p id="storage"></p>
+          </dialog>
+          <footer>
+            Billing dates · Day/month/year　 /　 Amounts as provided by MOM
+          </footer>
+        </div>
+      </div>
+    </main>
+    <script src="/static/hosting.js?v=1"></script>
+  </body>
+</html>

@@ -276,8 +276,9 @@ def logout(request: Request, response: Response, session: Session=Depends(db)):
     return {'ok':True}
 
 @app.get('/api/me')
-def me(user: User=Depends(current_user)):
+def me(user: User=Depends(current_user), session: Session=Depends(db)):
     return {'id':user.id,'name':user.name,'role':user.role,
+            'hosting': hosting_rights(session, user.id),
             'request_modules': {kind: user.role != 'requester' and request_enabled(kind)
                                 for kind in REQUEST_FLAGS}}
 
@@ -677,3 +678,6 @@ from app.fault_content import FaultContent
 
 from app.fault_reports import ASSIGNMENT_PREFIX, FaultAssignment, register_fault_reports
 register_fault_reports(app)
+
+from app.hosting import router as hosting_router, rights as hosting_rights
+app.include_router(hosting_router)
