@@ -597,9 +597,94 @@ async function request(path, body) {
     );
   return result;
 }
+const review = $("billingReview");
+
+function compareAmounts(row, previous, incoming, delta) {
+  row.insertCell().textContent = money(previous);
+  row.insertCell().textContent = money(incoming);
+  const diff = row.insertCell();
+  diff.textContent = signed(delta);
+  diff.className = tone(delta);
+}
+
+function showReview(replacements, newCount) {
+  $("reviewList").replaceChildren();
+  const canView = !!replacements[0].history;
+  $("reviewSummary").textContent =
+    "This batch will replace " +
+    replacements.length +
+    (replacements.length === 1
+      ? " monthly bill and add "
+      : " monthly bills and add ") +
+    newCount +
+    (newCount === 1 ? " new bill. " : " new bills. ") +
+    "Nothing has been saved yet. " +
+    (canView
+      ? "Review the service changes before confirming."
+      : "View charges permission is required to see previous amounts and service changes.");
+  for (const item of replacements) {
+    const group = document.createElement("section");
+    const title = document.createElement("h3");
+    title.textContent = item.code + "  ·  " + item.month;
+    group.append(title);
+    $("reviewList").append(group);
+    if (!item.history) {
+      group.append("New total " + money(item.total));
+      continue;
+    }
+    const { previous, delta, services } = item.history;
+    const table = document.createElement("table");
+    const head = table.createTHead().insertRow();
+    for (const label of ["Service", "Previous", "New", "Difference"]) {
+      const th = document.createElement("th");
+      th.textContent = label;
+      head.append(th);
+    }
+    const body = table.createTBody();
+    const totalRow = body.insertRow();
+    totalRow.insertCell().textContent = "Monthly total";
+    compareAmounts(totalRow, previous, item.total, delta);
+    const wrap = document.createElement("div");
+    wrap.className = "comparisonTable";
+    wrap.append(table);
+    group.append(wrap);
+    if (!services.length) {
+      group.append("Only the billed total changed.");
+      continue;
+    }
+    const toggle = document.createElement("button");
+    const details = table.createTBody();
+    const expand = (open) => {
+      details.hidden = !open;
+      toggle.textContent =
+        (open ? "Hide details" : "View details") + " (" + services.length + ")";
+      toggle.setAttribute("aria-expanded", String(open));
+      if (!open || details.rows.length) return;
+      for (const line of services) {
+        const row = details.insertRow();
+        const type =
+          line.previous == null
+            ? "Added"
+            : line.incoming == null
+              ? "Removed"
+              : "Changed";
+        row.insertCell().textContent = line.service + " · " + type;
+        compareAmounts(row, line.previous, line.incoming, line.delta);
+      }
+    };
+    expand(replacements.length === 1 && services.length <= 6);
+    toggle.onclick = () => expand(details.hidden);
+    group.append(toggle);
+  }
+  review.showModal();
+}
+
 let pending;
 function clearPreview() {
+  $("feedback").textContent = "";
   pending = null;
+  if (review.open) review.close();
+  $("reviewList").replaceChildren();
   $("confirmUpload").hidden = true;
   $("changes").replaceChildren();
   $("uploadMessage").textContent = "";
@@ -622,7 +707,8 @@ $("preview").onclick = async () => {
       })),
     );
     const { preview, token } = await request("upload", { files });
-    pending = { files, confirm: token };
+    const replacements = preview.filter((item) => item.state === "Replace");
+    pending = { files, confirm: token, needsReview: replacements.length > 0 };
     const table = $("changes");
     const tr = table.createTHead().insertRow();
     for (const label of [
@@ -655,20 +741,46 @@ $("preview").onclick = async () => {
       ? "Check totals and differences. Confirming replaces all lines in marked months and retains previous revisions. Other months are preserved."
       : "All months already match. Nothing to import.";
     $("confirmUpload").hidden = !changed;
+    $("confirmUpload").textContent = pending.needsReview
+      ? "Review changes"
+      : "Confirm upload";
+    if (pending.needsReview)
+      showReview(
+        replacements,
+        preview.filter((item) => item.state === "New").length,
+      );
   } catch (e) {
     $("uploadMessage").textContent = e.message;
   } finally {
     $("preview").disabled = $("files").disabled = false;
   }
 };
-$("confirmUpload").onclick = async () => {
-  if (!pending) return;
+$("cancelReview").onclick = () => review.close();
+$("confirmUpload").onclick = () => {
+  if (pending?.needsReview) review.showModal();
+  else submitUpload(false);
+};
+$("confirmReview").onclick = () => {
+  review.close();
+  submitUpload(true);
+};
+async function submitUpload(confirmed) {
+  if (
+    !pending ||
+    pending.needsReview !== confirmed ||
+    $("confirmUpload").disabled
+  )
+    return;
   $("confirmUpload").disabled =
     $("preview").disabled =
     $("files").disabled =
       true;
   try {
-    const { saved } = await request("upload", pending);
+    const { saved } = await request("upload", {
+      files: pending.files,
+      confirm: pending.confirm,
+      confirm_replacements: confirmed,
+    });
     clearPreview();
     location.replace(location.pathname + "?saved=" + saved);
   } catch (e) {
@@ -679,7 +791,7 @@ $("confirmUpload").onclick = async () => {
       $("files").disabled =
         false;
   }
-};
+}
 async function init() {
   const response = await fetch("/api/me", { cache: "no-store" });
   if (!response.ok) {

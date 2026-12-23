@@ -678,3 +678,49 @@ button:disabled {
   color: #9c3b19;
   background: #fff4e8;
 }
+#billingReview {
+  width: min(800px, 95vw);
+  border-top: 5px solid #df922c;
+}
+#reviewSummary {
+  margin: 10px 0 14px;
+  line-height: 1.55;
+}
+#reviewList {
+  max-height: 55vh;
+  overflow: auto;
+  margin-bottom: 18px;
+}
+#reviewList section {
+  margin: 0 0 12px;
+  padding: 14px;
+  box-shadow: none;
+}
+#reviewList h3 {
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+.comparisonTable {
+  overflow: auto;
+  margin-bottom: 10px;
+}
+#reviewList :is(td, th) {
+  padding: 10px;
+  position: static;
+}
+#reviewList td:first-child {
+  overflow-wrap: anywhere;
+}
+#reviewList tbody:first-of-type td {
+  font-weight: bold;
+  background: #fff5e6;
+}
+#reviewList button {
+  color: #086962;
+  font-weight: bold;
+}
+#confirmReview {
+  background: #087e73;
+  color: white;
+  font-weight: bold;
+}

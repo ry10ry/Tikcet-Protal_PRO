@@ -33,3 +33,9 @@ Promoted UAT commits `7c99f1f` and `a6ec5a6` to PROD. Admins can grant view and 
 Follow [HOSTING-CHARGES.md](HOSTING-CHARGES.md) for existing installations. Web startup adds five tables. No UAT data, account grants or server settings are copied. Keep the existing PROD environment, certificates and external volumes.
 
 Validation included 40 passing tests in each run with SQLite and disposable MySQL 8.4, browser checks for permissions, import and remarks, and an upgrade rehearsal retaining an existing test ticket.
+
+## MOMCC GCC Hosting CSV compatibility and historical review
+
+Promoted approved UAT changes `eac0900` and `bf1eb0d`. The importer handles both CSV orientations, high-precision amounts and empty pre-period placeholders. Historical replacements require explicit confirmation. Users with view and upload access can inspect monthly and service differences. Upload-only users see the warning without historical amounts.
+
+Deploy the hosting backend, template, CSS and JavaScript together using [HOSTING-CHARGES.md](HOSTING-CHARGES.md). Reload the page and repeat any pending previews. No schema or configuration change is required for existing hosting installations.

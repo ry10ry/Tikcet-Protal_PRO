@@ -5,7 +5,7 @@ import io
 import json
 import re
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -81,6 +81,7 @@ class Upload(BaseModel):
 class Batch(BaseModel):
     files: list[Upload] = Field(min_length=1, max_length=6)
     confirm: str | None = None
+    confirm_replacements: StrictBool = False
 
 
 class Note(BaseModel):
@@ -100,13 +101,23 @@ def check(session, user, action):
         raise HTTPException(403, 'Hosting charges permission required')
 
 
-def cents(value):
+def decimal_amount(value):
     value = value.strip()
     if value in ('', '-'):
         return None
-    if not re.fullmatch(r'-?(?:[0-9]{1,9}|[0-9]{1,3}(?:,[0-9]{3}){1,2})(?:\.[0-9]{1,2})?', value):
-        raise ValueError('Expected a monetary amount with up to two decimal places')
-    return int(Decimal(value.replace(',', '')) * 100)
+    if not re.fullmatch(r'-?(?:[0-9]{1,9}|[0-9]{1,3}(?:,[0-9]{3}){1,2})(?:\.[0-9]{1,18})?(?:[Ee][+-]?[0-9]{1,3})?', value):
+        raise ValueError('Expected a decimal or scientific-notation amount')
+    amount = Decimal(value.replace(',', ''))
+    if abs(amount) > Decimal('999999999.99'):
+        raise ValueError('Amount exceeds supported range')
+    return amount
+
+
+def cents(value):
+    amount = decimal_amount(value)
+    if amount is None:
+        return None
+    return int((amount * 100).to_integral_value(rounding=ROUND_HALF_UP))
 
 
 def parse(file):
@@ -117,8 +128,16 @@ def parse(file):
         raise ValueError('Use UTF-8 CSV files up to 1 MB')
     rows = [r for r in csv.reader(io.StringIO(file.content.lstrip('\ufeff')), strict=True)
             if any(x.strip() for x in r)]
-    if len(rows) < 3 or not 3 <= len(rows[0]) <= 118 or len(rows) > 1002:
-        raise ValueError('Expected 1–116 months and 1–1000 service lines')
+    if len(rows) < 3 or len(rows[0]) < 3:
+        raise ValueError('Expected headers, services and a total')
+    for line, row in enumerate(rows, 1):
+        if len(row) != len(rows[0]):
+            raise ValueError(f'Wrong column count at row {line}')
+    # MOM exports can have services down the first column or across the top.
+    if rows[1][0].strip().casefold() == 'service total':
+        rows = list(zip(*rows, strict=True))
+    if len(rows[0]) > 122 or len(rows) > 1002:
+        raise ValueError('Expected at most 120 month columns and 1000 services')
     header = rows[0]
     if [x.strip().lower() for x in header[:2]] != ['service', 'service total']:
         raise ValueError('Expected Service and Service total headers')
@@ -129,14 +148,26 @@ def parse(file):
         except ValueError:
             raise ValueError('Use month start dates in D/M/YYYY format') from None
         key = date.strftime('%Y-%m')
-        if date.day != 1 or key in months or not '2026-05' <= key <= '2035-12':
-            raise ValueError('Use unique month starts from May 2026 to Dec 2035')
+        if date.day != 1:
+            raise ValueError(f'{value}: expected the first day of the month (D/M/YYYY)')
+        if key in months:
+            raise ValueError(f'Duplicate month: {key}')
         months.append(key)
-    bills = {m: {'services': {}} for m in months}
+    bills = {}
+    for column, month in enumerate(months, 2):
+        if month < '2026-05':
+            # Compare before rounding so even a sub-cent charge cannot be discarded.
+            if (decimal_amount(rows[-1][column]) == 0
+                    and all(row[column].strip() in ('', '-') for row in rows[1:-1])):
+                continue
+            raise ValueError(f'{month}: data before May 2026 cannot be imported')
+        if month > '2035-12':
+            raise ValueError(f'{month}: billing ends in December 2035')
+        bills[month] = {'services': {}}
+    if not bills:
+        raise ValueError('No billing months from May 2026 through December 2035')
     seen = set()
     for line, row in enumerate(rows[1:], 2):
-        if len(row) != len(header):
-            raise ValueError(f'Wrong column count at row {line}')
         name = row[0].strip().removesuffix('($)').strip()
         if not name or len(name) > 250 or name.casefold() in seen:
             raise ValueError(f'Invalid or duplicate service at row {line}')
@@ -145,6 +176,8 @@ def parse(file):
         if is_total != (line == len(rows)):
             raise ValueError('Expected a single final Total costs($) row')
         for month, cell in zip(months, row[2:]):
+            if month not in bills:
+                continue
             amount = cents(cell)
             if is_total:
                 if amount is None:
@@ -233,9 +266,23 @@ def remark(body: Note, user=Depends(current_user), session: Session = Depends(db
     return note_json(row, user.name)
 
 
+def historical_changes(previous, incoming):
+    before, after = previous['services'], incoming['services']
+    lines = []
+    for name in sorted(before.keys() | after.keys()):
+        old, new = before.get(name), after.get(name)
+        if old != new:
+            lines.append(dict(service=name, previous=old, incoming=new,
+                              delta=(new or 0) - (old or 0)))
+    lines.sort(key=lambda line: -abs(line['delta']))
+    return dict(previous=previous['total'], delta=incoming['total'] - previous['total'],
+                services=lines)
+
+
 @router.post('/upload', dependencies=write)
 def upload(body: Batch, user=Depends(current_user), session: Session = Depends(db)):
     check(session, user, 'upload')
+    can_view = rights(session, user.id)['view']
     current = latest(session)
     summary, changes, files = [], [], {}
     for file in body.files:
@@ -253,14 +300,20 @@ def upload(body: Batch, user=Depends(current_user), session: Session = Depends(d
             revision = old.revision if old else 0
             summary.append(dict(code=code, month=month, state=state, revision=revision,
                                 total=values['total'], difference=sum(values['services'].values()) - values['total']))
+            if state == 'Replace' and can_view and body.confirm is None:
+                summary[-1]['history'] = historical_changes(json.loads(old.payload), values)
             if state != 'Unchanged':
                 changes.append(Bill(code=code, month=month, revision=revision+1, payload=payload))
-    digest = hashlib.sha256(json.dumps([user.id, summary, [f.model_dump() for f in body.files]],
+    # Bind confirmation to the same files, access and stored revisions as the preview.
+    versions = [(item['code'], item['month'], item['revision']) for item in summary]
+    digest = hashlib.sha256(json.dumps([user.id, can_view, versions, [f.model_dump() for f in body.files]],
                                        sort_keys=True).encode()).hexdigest()
     if body.confirm is None:
         return dict(preview=summary, token=digest)
     if body.confirm != digest:
         raise HTTPException(409, 'Bills changed. Preview again before confirming.')
+    if any(row.revision > 1 for row in changes) and not body.confirm_replacements:
+        raise HTTPException(409, 'Review and confirm historical changes before updating.')
     try:
         sources = {}
         for row in changes:

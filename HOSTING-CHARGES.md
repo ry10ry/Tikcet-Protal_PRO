@@ -32,9 +32,12 @@ before confirming. Excel workbooks must first be exported to CSV.
 
 The first two columns are Service and Service total. Following columns use the
 first day of each month in D/M/YYYY format, May 2026 through December 2035.
-The last row is Total costs($). Use a single currency across all environments.
-Amounts use a decimal point, optional quoted thousands separators and up to
-two decimal places. Blank and dash cells are missing. Zero is a recorded amount.
+The last row is Total costs($). Transposed CSVs with months in the first column
+are also accepted. Earlier placeholder months are skipped only if their total
+is exactly zero and every service cell is blank or a dash. Use a single currency across all environments.
+Amounts use a decimal point, optional quoted thousands separators and optional
+scientific notation. The original CSV retains full precision. Monthly totals
+and service amounts are rounded independently to cents (half up). Blank and dash cells are missing. Zero is a recorded amount.
 
 Preview lists new, unchanged and replacement months. Check differences between
 the line sum and the source total. Confirming writes the batch together.
@@ -52,3 +55,19 @@ shows up to six months through a single selection or the selected months.
 The upload matrix counts actual environment-month records. Check missing bills
 before interpreting aggregate changes. Totals use the supplied Total costs row.
 Remarks are keyed by environment, billing month and service, with time shown in SGT.
+
+## Historical billing changes
+
+Preview opens **Historical Billing Changes Detected** when any previously
+imported month would change, including service changes with the same total.
+Users with both permissions can compare amounts and expand each month for
+added, removed and adjusted services. A dash means absent. Differences use
+new minus previous, with absent lines treated as zero for the difference.
+The CSV line reconciliation column is independent of the historical change.
+
+Upload-only accounts receive the warning and incoming totals without previous
+amounts or service details. **Cancel** or Escape leaves the whole batch unsaved.
+Use **Review changes** to reopen the dialog. **Confirm Update** commits both
+new and revised months together. Re-preview after changing files, permissions
+or affected revisions. Batches containing only new and unchanged months
+continue to use the normal upload flow.

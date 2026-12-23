@@ -4,7 +4,7 @@
     name="viewport"
     content="width=device-width,initial-scale=1"
   /><title>MOMCC GCC · Hosting Service Charges</title>
-  <link rel="stylesheet" href="/static/hosting.css?v=1" />
+  <link rel="stylesheet" href="/static/hosting.css?v=2" />
   <body>
     <header>
       <nav>
@@ -41,6 +41,15 @@
           <div style="max-height: 320px; overflow: auto">
             <table id="changes"></table>
           </div>
+          <dialog id="billingReview" aria-labelledby="reviewTitle" aria-describedby="reviewSummary">
+            <h2 id="reviewTitle">Historical Billing Changes Detected</h2>
+            <p id="reviewSummary"></p>
+            <div id="reviewList"></div>
+            <div class="line">
+              <button id="cancelReview" autofocus>Cancel</button>
+              <button id="confirmReview">Confirm Update</button>
+            </div>
+          </dialog>
           <button hidden id="confirmUpload">Confirm upload</button>
         </details>
       </section>
@@ -214,6 +223,6 @@
         </div>
       </div>
     </main>
-    <script src="/static/hosting.js?v=1"></script>
+    <script src="/static/hosting.js?v=2"></script>
   </body>
 </html>
