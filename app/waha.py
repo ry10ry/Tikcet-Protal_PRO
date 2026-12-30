@@ -1,4 +1,4 @@
-"""Durable Fault creation and assignment WhatsApp group delivery through WAHA."""
+"""Durable Fault creation, assignment and reopening WhatsApp group delivery through WAHA."""
 import json
 import logging
 import os
@@ -57,6 +57,27 @@ def enqueue_assignment(session,ticket,assignee):
         session_name=os.environ.get('WAHA_SESSION','default').strip() or 'default',
         text='\n'.join(['Fault Ticket Assigned',f'Number: MOMCC-{ticket.id:06d}',
             'Subject: '+one_line(ticket.title),'Engineer: '+one_line(assignee.name)])))
+
+def enqueue_reopen(session, ticket, user, engineer, reason):
+    if not enabled():
+        return
+
+    def line(value):
+        return ' '.join(value.split())
+
+    # Reuse the per-event queue. The creation queue is unique per ticket.
+    summary = line(reason)
+    if len(summary) > 1000:
+        summary = summary[:999] + '…'
+    lines = ['Fault Ticket Reopened', f'Number: MOMCC-{ticket.id:06d}',
+             'Subject: ' + line(ticket.title), 'Reopened by: ' + line(user.name),
+             'Engineer: ' + (line(engineer.name) if engineer else 'Unassigned'),
+             'Status: In Progress', 'Reason: ' + summary]
+    session.add(WhatsAppAssignmentOutbox(
+        ticket_id=ticket.id, chat_id=os.environ.get('WAHA_GROUP_CHAT_ID', '').strip(),
+        session_name=os.environ.get('WAHA_SESSION', 'default').strip() or 'default',
+        text='\n'.join(lines)))
+
 
 def send_text(base_url,api_key,session_name,chat_id,text):
     payload=json.dumps({'session':session_name,'chatId':chat_id,'text':text,'linkPreview':False}).encode('utf-8')

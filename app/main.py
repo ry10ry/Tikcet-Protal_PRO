@@ -19,7 +19,7 @@ from fastapi import FastAPI, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from sqlalchemy import create_engine, Column, Integer, String, Text, DateTime, ForeignKey, select, event, delete
+from sqlalchemy import create_engine, Column, Integer, String, Text, DateTime, ForeignKey, select, event, delete, update
 from sqlalchemy.orm import declarative_base, Session
 
 def now():
@@ -211,12 +211,26 @@ def notify(session, ticket, text, recipient_ids):
     for uid in set(recipient_ids):
         session.add(Notification(user_id=uid, ticket_id=ticket.id, text=f'MOMCC-{ticket.id:06d} — '+text))
 
+AUTO_CLOSE_MESSAGE = 'Automatically closed after 3 days without confirmation.'
+REOPEN_WINDOW = timedelta(days=60)
+
+
+def can_reopen(session, ticket, user):
+    if (ticket.requester_id != user.id or ticket.status != 'Closed' or not ticket.closed_at
+            or not timedelta(0) <= now() - ticket.closed_at <= REOPEN_WINDOW):
+        return False
+    # Existing tickets have no closure flag. Only the last status transition counts.
+    last = session.scalar(select(Entry).where(Entry.ticket_id == ticket.id, Entry.kind == 'Status')
+                          .order_by(Entry.id.desc()).limit(1))
+    return bool(last and last.user_id is None and last.text == AUTO_CLOSE_MESSAGE)
+
+
 def auto_close(session):
     tickets = session.scalars(select(Ticket).where(Ticket.status == 'Resolved, Pending Confirmation', Ticket.resolved_at <= now()-timedelta(days=3)).with_for_update()).all()
     for ticket in tickets:
         ticket.status = 'Closed'
         ticket.closed_at = now()
-        record(session, ticket, None, 'Status', 'Automatically closed after 3 days without confirmation.')
+        record(session, ticket, None, 'Status', AUTO_CLOSE_MESSAGE)
         notify(session, ticket, 'Ticket automatically closed after 3 days.', [ticket.requester_id])
     session.commit()
     return len(tickets)
@@ -367,6 +381,7 @@ def create_ticket(body: TicketCreate, user: User=Depends(current_user), session:
 def detail(ticket_id:int, user:User=Depends(current_user), session:Session=Depends(db)):
     ticket = view_ticket(session,user,ticket_id)
     result = serialize(ticket,session)
+    result['can_reopen'] = not result['archive_state'] and can_reopen(session, ticket, user)
     result['entries'] = [{'id':e.id,'kind':e.kind,'text':e.text,'minutes':e.minutes,'created_at':e.created_at,'author':session.get(User,e.user_id).name if e.user_id else 'System'} for e in session.scalars(select(Entry).where(Entry.ticket_id==ticket_id).order_by(Entry.id))]
     result['attachments'] = [{'id':a.id,'entry_id':a.entry_id,'filename':a.filename,'size':a.size} for a in session.scalars(select(Attachment).where(Attachment.ticket_id==ticket_id).order_by(Attachment.id))]
     return result
@@ -379,6 +394,35 @@ class Action(BaseModel):
     severity: str | None = None
     minutes: int = Field(default=0,ge=0,le=1440)
 
+def reopen_fault(session, ticket, user, body):
+    if ticket.requester_id != user.id:
+        raise HTTPException(403, 'Only the original reporter can reopen this ticket')
+    reason = body.text.strip()
+    if not reason:
+        raise HTTPException(422, 'Enter a reason for reopening this ticket')
+    if body.severity is not None or body.assignee_id is not None or body.minutes:
+        raise HTTPException(422, 'Reopening does not change assignment or severity')
+    if not can_reopen(session, ticket, user):
+        raise HTTPException(409, 'This ticket is no longer eligible for reopening.')
+    # Claim the specific closure before writing history or scheduling notifications.
+    changed = session.execute(update(Ticket).where(
+        Ticket.id == ticket.id, Ticket.status == 'Closed', Ticket.closed_at == ticket.closed_at
+    ).values(status='In Progress', closed_at=None, resolved_at=None, resolution=None, updated_at=now()))
+    if changed.rowcount != 1:
+        raise HTTPException(409, 'Ticket changed. Refresh before reopening.')
+    session.refresh(ticket)
+    record(session, ticket, user.id, 'Status', 'Reopened — In Progress')
+    reason_entry = record(session, ticket, user.id, 'Note', reason)
+    engineer = session.get(User, ticket.assignee_id) if ticket.assignee_id else None
+    recipients = [engineer.id] if engineer else session.scalars(
+        select(User.id).where(User.role.in_(['infra','infra_tl','infra_manager','admin'])))
+    notify(session, ticket, 'Ticket reopened: In Progress', [uid for uid in recipients if uid != user.id])
+    enqueue_reopen(session, ticket, user, engineer, reason)
+    session.flush()
+    save_attachments(session, ticket, user, body.attachments, reason_entry)
+    return serialize(ticket, session)
+
+
 @app.post('/api/tickets/{ticket_id}/actions', dependencies=[Depends(write_guard)])
 def action(ticket_id:int, body:Action, user:User=Depends(current_user), session:Session=Depends(db)):
     ticket = view_ticket(session,user,ticket_id)
@@ -387,6 +431,8 @@ def action(ticket_id:int, body:Action, user:User=Depends(current_user), session:
     writable(session,'FAULT',ticket.id)
     if user.role == 'requester' and ticket.requester_id != user.id and body.action != 'note':
         raise HTTPException(403, 'You can only manage tickets you reported')
+    if body.action == 'reopen':
+        return reopen_fault(session, ticket, user, body)
     closed_infra_comment = ticket.status == 'Closed' and user.role == 'infra' and body.action == 'note'
     if ticket.status == 'Closed' and user.role == 'infra' and (body.action != 'note' or body.severity is not None or body.assignee_id is not None or body.minutes):
         raise HTTPException(403, 'Closed tickets allow comments only')
@@ -669,7 +715,7 @@ from app.internal_views import register_internal_views
 register_internal_views(app)
 
 # Register the durable WhatsApp queue before metadata is created at startup.
-from app.waha import WhatsAppOutbox,WhatsAppAssignmentOutbox,enqueue_new_fault,enqueue_assignment
+from app.waha import WhatsAppOutbox,WhatsAppAssignmentOutbox,enqueue_new_fault,enqueue_assignment,enqueue_reopen
 
 from app.archive import register as register_archive
 register_archive(app)
